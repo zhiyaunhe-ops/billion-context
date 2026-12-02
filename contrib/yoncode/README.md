@@ -29,6 +29,14 @@ DSH Desktop. Set `YONCODE_BILI_ENTRY` only if your compatible entry is elsewhere
 Run `python .\contrib\yoncode\verify_resume.py` to test attaching an unproxied chat, folding,
 exit/restart, exact recovery, and session isolation with synthetic data and real Yongpt requests.
 
+### Desktop worker TLS experiment
+
+Run `python .\contrib\yoncode\probe_backend_worker.py` to verify the TLS path with a real,
+isolated Yongpt request. YonCode `6.0.0-202609.release.31` completes the request and returns
+`acp_status` when the trust store is passed directly to `acp worker`. The desktop worker
+pool does not inherit the parent process's trust-store arguments and rejects the proxy
+certificate. The probe does not enable desktop-wide compression or change Kanban retries.
+
 ## 中文：退出后继续聊
 
 这条 Windows 启动命令复用 YonCode 的 Yongpt 登录，不改变桌面默认配置：
@@ -53,3 +61,10 @@ python .\contrib\yoncode\yoncode.py 'D:\work\project' --resume latest
 启动器使用本分支构建的 `dist/index.js` 或 DSH Desktop 已安装的 Billion Context v0.1.218；
 其他安装路径可用 `YONCODE_BILI_ENTRY` 指定。用 `python .\contrib\yoncode\verify_resume.py`
 可复验接入旧会话、退出续聊、原文恢复和会话隔离；它使用合成数据和真实 Yongpt。
+
+### 桌面 worker 证书验证
+
+运行 `python .\contrib\yoncode\probe_backend_worker.py` 可用真实 Yongpt 模型复验。
+在 YonCode `6.0.0-202609.release.31` 上，把独立信任库直接传给 `acp worker`，
+可以收到 `acp_status` 返回。桌面的 worker 池不继承父进程的证书参数，仍会拒绝
+代理证书。这个脚本只启动隔离 worker，不开启桌面默认压缩，也不改 Kanban 自动重试。
