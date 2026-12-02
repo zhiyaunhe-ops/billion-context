@@ -1,4 +1,4 @@
-"""Opt-in live regression: fold, restart, search, and recover fixture data."""
+"""Opt-in live regression: attach an old YonCode chat, fold, restart, and recover."""
 
 import json
 from pathlib import Path
@@ -6,6 +6,8 @@ import tempfile
 from urllib.request import urlopen
 
 from yoncode import open_workspace, select_archive
+from yoncode_acp import Agent, default_cli
+from yongpt_bridge import MODEL, managed_env
 
 
 def status(session):
@@ -15,9 +17,13 @@ def status(session):
 
 def turn(session, prompt, phrase):
     result = session.turn(prompt)
+    return expect_answer(session.agent, result, phrase)
+
+
+def expect_answer(agent, result, phrase):
     answer = "".join(
         update.get("content", {}).get("text", "")
-        for event in session.agent.events
+        for event in agent.events
         for update in [event.get("params", {}).get("update", {})]
         if update.get("sessionUpdate") == "agent_message_chunk"
     )
@@ -39,12 +45,39 @@ def main():
             for i in range(125)
         ) + "\n", encoding="utf-8")
         first_prompt = f"Use Read on the complete synthetic file {source}; return only the first invoice ID."
-        with open_workspace(workspace, home=home, permission="PLAN") as session:
-            session_id = session.id
+        # Create a normal unproxied YonCode transcript, with no Bili archive.
+        agent = Agent(default_cli(), root, workspace, managed_env(root / "direct.json"),
+                      permission="PLAN", timeout=120, options=(f"--model={MODEL}",))
+        try:
+            agent.request("initialize", {"protocolVersion": 1, "clientCapabilities": {}})["result"]
+            session_id = agent.request("session/new", {
+                "cwd": str(workspace), "mcpServers": [],
+            })["result"]["sessionId"]
+            direct = agent.request("session/prompt", {
+                "sessionId": session_id, "prompt": [{"type": "text", "text": first_prompt}],
+            })["result"]
+            expect_answer(agent, direct, "ZX-2000")
+        finally:
+            agent.close()
+        assert not home.exists()
+
+        other_workspace = root / "other-workspace"
+        other_workspace.mkdir()
+        try:
+            with open_workspace(other_workspace, home=home, resume=session_id, permission="PLAN"):
+                raise AssertionError("Wrong workspace loaded the session")
+        except RuntimeError as exc:
+            assert "Unknown session" in str(exc), exc
+        assert not list(home.glob("*/session.json"))
+
+        with open_workspace(workspace, home=home, resume=session_id, permission="PLAN") as session:
+            assert session.id == session_id
             archive = session.archive
-            turn(session, first_prompt, "ZX-2000")
-            turn(session, "Call acp_status; give the exact refs for the completed audit.txt Read "
+            assert select_archive(home, workspace, "latest") == (archive, session_id)
+            info = turn(session, "Call acp_status; give the exact refs for the completed audit.txt Read "
                           "call and result. Do not read or fold anything.", "[acp-status]")
+            assert "No compressed blocks" in info, info
+            print("Attached the prior unproxied conversation in its original workspace.", flush=True)
             turn(session, "Use compress only on that completed Read pair. Include the unique phrase "
                           "ORCHID_CONTEXT_468 in the summary, but no individual invoice values. "
                           "Give the successful block ID.", "b1")

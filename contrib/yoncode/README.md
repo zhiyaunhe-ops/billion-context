@@ -10,9 +10,12 @@ python .\contrib\yoncode\yoncode.py 'D:\work\project'
 python .\contrib\yoncode\yoncode.py 'D:\work\project' --resume latest
 ```
 
-Use `--resume <YonCode session ID>` for an older chat. The launcher prints the ID at startup.
-Omit `--resume` to start a new chat with a separate archive. Once resumed, ask YonCode to
-use `search_context` and `decompress` to find and recover a specific old result.
+To pick up an existing desktop chat, wait for its current turn to finish, then run the launcher
+with the chat's original workspace and `--resume <YonCode session ID>`. It loads the existing
+transcript and starts a new fold archive if there isn't one yet. Use only one client to continue
+the chat. `--resume latest` selects among chats already linked to an archive; omit `--resume`
+to start a separate chat. To find and recover a folded result, ask the model to use
+`search_context` and `decompress`.
 
 Each archive is stored under `%LOCALAPPDATA%\billion-context\yoncode-sessions` and is bound to
 one YonCode session in one workspace. It includes original text from folded messages, so treat
@@ -23,8 +26,8 @@ older ephemeral proxy runs.
 Requirements: YonCode CLI with active Yongpt login, Python 3.10+, Node.js 26, and JDK `keytool`.
 Use the fork's built `dist/index.js` or the already installed Billion Context v0.1.218 from
 DSH Desktop. Set `YONCODE_BILI_ENTRY` only if your compatible entry is elsewhere.
-Run `python .\contrib\yoncode\verify_resume.py` to test folding, exit/restart, exact recovery,
-and session isolation with synthetic data and real Yongpt requests.
+Run `python .\contrib\yoncode\verify_resume.py` to test attaching an unproxied chat, folding,
+exit/restart, exact recovery, and session isolation with synthetic data and real Yongpt requests.
 
 ## 中文：退出后继续聊
 
@@ -36,9 +39,11 @@ python .\contrib\yoncode\yoncode.py 'D:\work\project'
 python .\contrib\yoncode\yoncode.py 'D:\work\project' --resume latest
 ```
 
-启动时会打印 YonCode 会话 ID。要打开更早的会话，指定 `--resume <会话 ID>`；
-不带 `--resume` 会新开会话并隔离档案。续聊后可让模型先用 `search_context`
-定位区块，再用 `decompress` 找回原文。
+要接上已有的桌面对话，等桌面当前轮结束，用**原工作区路径**和
+`--resume <YonCode 会话 ID>` 启动。它会加载原会话；如果还没有折叠档案，就从接入时
+开始保存。不要在桌面和启动器里同时继续同一条对话。`--resume latest` 只在已经绑定档案
+的会话里选最新一条；不带 `--resume` 会新开会话。之后可以让模型先用
+`search_context` 定位区块，再用 `decompress` 找回原文。
 
 档案在本机的 `%LOCALAPPDATA%\billion-context\yoncode-sessions`，含已折叠消息的原文，
 请和 YonCode 会话历史一样保管。请用本启动器续聊；桌面直接打开旧会话不会连接这个档案，
@@ -47,4 +52,4 @@ python .\contrib\yoncode\yoncode.py 'D:\work\project' --resume latest
 需要已登录的 YonCode CLI、Python 3.10+、Node.js 26 和 JDK 的 `keytool`。
 启动器使用本分支构建的 `dist/index.js` 或 DSH Desktop 已安装的 Billion Context v0.1.218；
 其他安装路径可用 `YONCODE_BILI_ENTRY` 指定。用 `python .\contrib\yoncode\verify_resume.py`
-可复验退出续聊、原文恢复和会话隔离；它使用合成数据和真实 Yongpt。
+可复验接入旧会话、退出续聊、原文恢复和会话隔离；它使用合成数据和真实 Yongpt。

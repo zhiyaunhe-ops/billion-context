@@ -28,19 +28,27 @@ def select_archive(home, workspace, resume):
         archive.mkdir(parents=True)
         return archive, None
 
-    if resume != "latest":
-        resume = session_uuid(resume)
+    requested = None if resume == "latest" else session_uuid(resume)
     matches = []
     for binding in home.glob("*/session.json"):
         info = json.loads(binding.read_text(encoding="utf-8"))
-        if Path(info["workspace"]) == workspace and (
-            resume == "latest" or info["yoncode_session"] == resume
-        ):
-            matches.append((binding.stat().st_mtime_ns, binding.parent, info["yoncode_session"]))
-    if not matches:
-        raise RuntimeError(f"No saved Billion Context archive for {resume} in {workspace}")
-    _, archive, session = max(matches)
-    return archive, session
+        session = info["yoncode_session"]
+        if Path(info["workspace"]) != workspace:
+            if requested == session:
+                raise RuntimeError(f"Session {session} is already bound to {info['workspace']}")
+            continue
+        if requested is None or requested == session:
+            matches.append((binding.stat().st_mtime_ns, binding.parent, session))
+    if matches:
+        _, archive, session = max(matches)
+        return archive, session
+    if requested is None:
+        raise RuntimeError(f"No saved Billion Context archive in {workspace}; use an explicit YonCode session ID")
+    # A desktop session has a YonCode transcript but no archive yet. Use a
+    # deterministic directory so concurrent first attaches share the lock.
+    archive = home / requested
+    archive.mkdir(parents=True, exist_ok=True)
+    return archive, requested
 
 
 @contextmanager
@@ -69,6 +77,8 @@ class WorkspaceSession:
         if existing:
             self.request("session/load", {**params, "sessionId": existing})
             self.id = existing
+            if not (self.archive / "session.json").is_file():
+                self.save_binding()
         else:
             self.id = session_uuid(self.request("session/new", params)["sessionId"])
 
@@ -82,14 +92,16 @@ class WorkspaceSession:
         result = self.request("session/prompt", {
             "sessionId": self.id, "prompt": [{"type": "text", "text": prompt}],
         }, **kwargs)
-        # Once YonCode has accepted a turn, bind its ID to this archive. Save
-        # through rename, so an interrupted launcher cannot expose half a JSON.
+        self.save_binding()
+        return result
+
+    def save_binding(self):
+        # Publish only after the host loads an existing session or accepts a turn.
         temporary = self.archive / "session.tmp"
         temporary.write_text(json.dumps({
             "yoncode_session": self.id, "workspace": str(self.workspace),
         }), encoding="utf-8")
         temporary.replace(self.archive / "session.json")
-        return result
 
 
 @contextmanager
@@ -142,7 +154,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path, help="Existing workspace directory")
     parser.add_argument("--resume", metavar="latest|SESSION_ID",
-                        help="Reuse the latest archive in this workspace, or one by session ID")
+                        help="Resume the latest archive, or load a YonCode session by ID")
     args = parser.parse_args()
     workspace = args.workspace.resolve(strict=True)
     if not workspace.is_dir():
