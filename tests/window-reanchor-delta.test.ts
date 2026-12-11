@@ -141,12 +141,20 @@ test("#7474: sliding window refuses the delta gate and re-anchors by indexed ide
             null,
             "sliding window must still refuse strict-append (the repro)",
         );
+        // History must not merely end with the same refcounts: a net-zero
+        // UPDATE still writes to the WAL before a model request can forward.
+        const db = (store as unknown as { db: { exec(sql: string): void } }).db;
+        db.exec("CREATE TEMP TRIGGER no_history_churn BEFORE UPDATE OF refcount ON content " +
+            "WHEN OLD.hash IN (SELECT content_hash FROM messages WHERE session_id = 'sess-window') " +
+            "BEGIN SELECT RAISE(ABORT, 'unnecessary history refcount write'); END");
         const p2 = planIngestReanchor(t2);
         assert.ok(p2, "re-anchor planner accepts the window shape");
         assert.ok(
             store.ingestSession(p2, undefined, { completeLog: false }, { trustedTailSeqs: mark2.tailSeqs }),
             "re-anchor commit",
         );
+        assert.ok(store.ingestSession(planIngest(t2)), "the full remap must not churn proven rows either");
+        db.exec("DROP TRIGGER no_history_churn");
         let cur = rows(store, sid);
         assert.equal(cur.length, 101, "only the ONE new row lands — no full rewrite");
         for (const r of cur) {
