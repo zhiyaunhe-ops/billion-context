@@ -1495,6 +1495,7 @@ export class UnifiedStore {
         }
         const ok = this.db.transaction((): boolean => {
             let messages: MessageRow[];
+            let anchoredSeqs: Set<number> | undefined;
             let watermark: number | null;
             if (reanchor) {
                 // #7474 window re-anchor: the pf-window lane persists a
@@ -1528,7 +1529,7 @@ export class UnifiedStore {
                     "SELECT seq, content_hash, retired_at, ref FROM messages WHERE session_id = ? AND msg_id = ? AND identity = ?",
                 );
                 const mapped: { m: MessageRow; abs: number }[] = [];
-                let anchored = 0;
+                anchoredSeqs = new Set<number>();
                 for (const m of input.messages) {
                     if (!m.contentHash) return false;
                     const row = resolve.get(s.sessionId, m.msgId, m.identity ?? identityOfStoredContent(m.content)) as
@@ -1552,14 +1553,14 @@ export class UnifiedStore {
                                 .run(m.ref, m.refNum, s.sessionId, row.seq);
                         }
                         mapped.push({ m, abs: row.seq });
-                        anchored++;
+                        anchoredSeqs.add(row.seq);
                     } else {
                         mapped.push({ m, abs: ++nextSeq });
                     }
                 }
                 // Nothing anchored (first save / unknown session) — the full
                 // path establishes the rows.
-                if (anchored === 0) return false;
+                if (anchoredSeqs.size === 0) return false;
                 messages = mapped.map((x) => ({ ...x.m, seq: x.abs }));
                 // tailSeqs = the window's absolute seqs in ENVELOPE order —
                 // exactly the shape the full path writes for a window plan;
@@ -1617,6 +1618,7 @@ export class UnifiedStore {
             } else {
                 const full = this.remapPlanToAbsolute(input);
                 messages = full.messages;
+                anchoredSeqs = full.anchoredSeqs;
                 watermark = full.watermark;
                 // #3285: authoritative-set discipline for messages — same as
                 // blocks / refs / dead_refs / ccr_entries below, but ONLY when
@@ -1800,42 +1802,28 @@ export class UnifiedStore {
             //  per-message first-sight stamp all carry the same second.
             const batchTs = Date.now();
             for (const m of messages) {
-                const hash = this.putContent(m.content, m.contentHash);
-                const res = this.db
-                    .prepare(
-                        "INSERT OR IGNORE INTO messages (session_id, seq, msg_id, ref, ref_num, role, kind, content_hash, identity, ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    )
-                    .run(s.sessionId, m.seq, m.msgId, m.ref, m.refNum, m.role, m.kind, hash, m.identity ?? identityOfStoredContent(m.content), typeof m.ts === "number" ? m.ts : batchTs);
-                if (res.changes === 0) {
-                    // Idempotent re-receipt: the CAS row is still referenced
-                    // by the existing message row — undo our refcount bump.
-                    this.releaseContent(hash);
-                    // #4506: an existing row may be a tombstone REACTIVATING
-                    // (its message_media mappings were released at retire).
-                    // The same idempotent upsert below restores mapping +
-                    // refcount; for ordinary re-ingests (mapping still there)
-                    // the release-on-no-change undoes the bump — net zero.
-                    if (m.media && m.media.length > 0) {
-                        for (const md of m.media) {
-                            this.putContent(md.bytes, md.hash);
-                            const mmr = this.db
-                                .prepare("INSERT OR IGNORE INTO message_media (session_id, seq, media_hash) VALUES (?, ?, ?)")
-                                .run(s.sessionId, m.seq, md.hash);
-                            if (mmr.changes === 0) this.releaseContent(md.hash);
-                        }
-                    }
-                } else if (m.media && m.media.length > 0) {
-                    // #3762: put the media bytes + mapping rows; refcount per
-                    // message row that actually landed (INSERT OR IGNORE on
-                    // the mapping keeps re-ingest of the same (seq, hash)
-                    // from double-bumping).
-                    for (const md of m.media) {
-                        this.putContent(md.bytes, md.hash);
-                        const mm = this.db
-                            .prepare("INSERT OR IGNORE INTO message_media (session_id, seq, media_hash) VALUES (?, ?, ?)")
-                            .run(s.sessionId, m.seq, md.hash);
-                        if (mm.changes === 0) this.releaseContent(md.hash);
-                    }
+                // The ledger join already proved this row's identity and bytes in
+                // this write transaction. Bumping then releasing its CAS reference
+                // dirties the content pages even though ownership never changed.
+                const anchored = anchoredSeqs?.has(m.seq);
+                if (!anchored) {
+                    const hash = this.putContent(m.content, m.contentHash);
+                    const res = this.db
+                        .prepare(
+                            "INSERT OR IGNORE INTO messages (session_id, seq, msg_id, ref, ref_num, role, kind, content_hash, identity, ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        )
+                        .run(s.sessionId, m.seq, m.msgId, m.ref, m.refNum, m.role, m.kind, hash, m.identity ?? identityOfStoredContent(m.content), typeof m.ts === "number" ? m.ts : batchTs);
+                    if (res.changes === 0) this.releaseContent(hash);
+                }
+                // A missing media edge still needs its reference, including on
+                // reactivation (#4506). Never touch a blob for an existing edge.
+                for (const md of m.media ?? []) {
+                    const exists = this.db.prepare("SELECT 1 FROM message_media WHERE session_id = ? AND seq = ? AND media_hash = ?")
+                        .get(s.sessionId, m.seq, md.hash);
+                    if (exists) continue;
+                    this.putContent(md.bytes, md.hash);
+                    this.db.prepare("INSERT INTO message_media (session_id, seq, media_hash) VALUES (?, ?, ?)")
+                        .run(s.sessionId, m.seq, md.hash);
                 }
             }
 
@@ -3058,7 +3046,7 @@ export class UnifiedStore {
     /** Full-ingest path of ingestSession, extracted for readability: the
      *  absolute-seq remap plus the #3133 watermark alignment decision.
      *  Mutates input.session.tailJson (pointer sequences become absolute). */
-    private remapPlanToAbsolute(input: IngestSessionInput): { messages: MessageRow[]; watermark: number | null } {
+    private remapPlanToAbsolute(input: IngestSessionInput): { messages: MessageRow[]; watermark: number | null; anchoredSeqs: Set<number> } {
         const s = input.session;
         // Absolute-seq remap (#2671 soak finding): planIngest assigns seq
         // RELATIVE to the current snapshot's log (pluginSnapshot first,
@@ -3096,6 +3084,7 @@ export class UnifiedStore {
         // when the plan carries no tail (envelope-only imports): the next
         // save runs the full ingest.
         const planToAbs = new Map<number, number>();
+        const anchoredSeqs = new Set<number>();
         const repairs: { seq: number; msgId: string; from: string; to: string; content: string }[] = [];
         // #6947: rows written by the turn-final handoff write-back carry
         // ref=NULL — their ref is minted only when a LATER request re-sends
@@ -3123,6 +3112,7 @@ export class UnifiedStore {
                 // corrupted row heals on the next full ingest.
                 const fresh = m.contentHash ?? sha256Hex(m.content);
                 const stored = hashBySeq.get(abs);
+                if (stored === fresh) anchoredSeqs.add(abs);
                 if (stored !== undefined && stored !== fresh) repairs.push({ seq: abs, msgId: m.msgId, from: stored, to: fresh, content: m.content });
                 // #6947: minted-ref backfill for turn-final write-back rows.
                 // Never "BLOCKED" (a byRaw-only token, #ingest note) and never
@@ -3172,6 +3162,7 @@ export class UnifiedStore {
                     const leftoverMedia = selMedia.all(s.sessionId, l.seq) as { media_hash: string }[];
                     delMedia.run(s.sessionId, l.seq);
                     delRow.run(s.sessionId, l.seq);
+                    anchoredSeqs.delete(l.seq);
                     // Every deleted row owned one refcount on r.to (bumped at
                     // its insert) and each of its mapping rows owned one on
                     // its media hash. Deleting without releasing is a
@@ -3205,7 +3196,7 @@ export class UnifiedStore {
             ...(pluginSnapshotSeqs !== undefined ? { pluginSnapshotSeqs } : {}),
             ...(tailSeqs !== undefined ? { tailSeqs } : {}),
         });
-        return { messages, watermark };
+        return { messages, watermark, anchoredSeqs };
     }
 
     /** #3133: the session's ingest watermark — the absolute seq backing the
