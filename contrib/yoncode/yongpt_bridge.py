@@ -38,6 +38,45 @@ def trust_options(trust):
     return (f"-Djavax.net.ssl.trustStore={trust}", "-Djavax.net.ssl.trustStorePassword=changeit")
 
 
+def _node_permission_flags(root, store):
+    flags = ["--permission"]
+    probe = subprocess.run(
+        ["node", "--permission", "--allow-net", "-e", ""],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    if probe.returncode == 0:
+        flags.append("--allow-net")
+    flags.extend([
+        "--allow-fs-read=*",
+        f"--allow-fs-write={root}",
+        f"--allow-fs-write={store}",
+        "--allow-child-process",
+    ])
+    return flags
+
+
+def _find_keytool():
+    override = os.environ.get("YONCODE_KEYTOOL")
+    if override and Path(override).is_file():
+        return Path(override)
+    found = shutil.which("keytool")
+    if found:
+        return Path(found)
+    java_home = os.environ.get("JAVA_HOME")
+    if java_home:
+        candidate = Path(java_home) / "bin" / "keytool.exe"
+        if candidate.is_file():
+            return candidate
+    local_app = os.environ.get("LOCALAPPDATA")
+    if local_app:
+        devkit = Path(local_app) / "Programs" / "YonCode-IDE" / "devkit"
+        if devkit.is_dir():
+            for candidate in sorted(devkit.glob("jdk*/bin/keytool.exe"), reverse=True):
+                if candidate.is_file():
+                    return candidate
+    raise RuntimeError("A JDK keytool is required to create the process-local trust store")
+
+
 @contextmanager
 def proxy(root, store):
     with socket.socket() as sock:
@@ -61,8 +100,7 @@ def proxy(root, store):
     log_path = root / "bili.log"
     with log_path.open("wb") as log:
         child = subprocess.Popen([
-            "node", "--permission", "--allow-net", "--allow-fs-read=*",
-            f"--allow-fs-write={root}", f"--allow-fs-write={store}", "--allow-child-process",
+            "node", *_node_permission_flags(root, store),
             str(bili.resolve()), "start", "--host", "127.0.0.1", "--port", str(port),
             "-c", str(config), "--no-auto-update",
         ], cwd=root, env=env, stdout=log, stderr=subprocess.STDOUT)
@@ -84,10 +122,7 @@ def proxy(root, store):
             ca = root / "data/billion-context/ca/root-ca.pem"
             if not ca.is_file():
                 raise RuntimeError("Billion Context did not create its temporary root CA")
-            keytool_path = shutil.which("keytool")
-            if not keytool_path:
-                raise RuntimeError("A JDK keytool is required to create the process-local trust store")
-            keytool = Path(keytool_path)
+            keytool = _find_keytool()
             trust = root / "cacerts"
             shutil.copyfile(keytool.parent.parent / "lib/security/cacerts", trust)
             subprocess.run([
