@@ -34,47 +34,53 @@ def proxy_providers(port):
     }}
 
 
-def trust_options(trust):
-    return (f"-Djavax.net.ssl.trustStore={trust}", "-Djavax.net.ssl.trustStorePassword=changeit")
+def _devkit_tool(pattern):
+    local = os.environ.get("LOCALAPPDATA")
+    if not local:
+        return None
+    devkit = Path(local) / "Programs" / "YonCode-IDE" / "devkit"
+    return next((p for p in sorted(devkit.glob(pattern), reverse=True) if p.is_file()), None)
 
 
-def _node_permission_flags(root, store):
-    flags = ["--permission"]
-    probe = subprocess.run(
-        ["node", "--permission", "--allow-net", "-e", ""],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    )
-    if probe.returncode == 0:
+def _node_command():
+    node = shutil.which("node") or _devkit_tool("node-v*-win-x64/node.exe")
+    if not node:
+        raise RuntimeError("Node.js is required on PATH or in the YonCode IDE devkit")
+    # Node 22 supports the permission model but does not expose --allow-net.
+    # A failed interpreter must surface its error, not change the launch policy.
+    result = subprocess.check_output(
+        [node, "--permission", "-p", 'process.allowedNodeEnvironmentFlags.has("--allow-net")'],
+        text=True, timeout=10,
+    ).strip()
+    if result not in ("true", "false"):
+        raise RuntimeError("Unexpected Node.js capability response")
+    flags = [str(node), "--optimize-for-size", "--permission"]
+    if result == "true":
         flags.append("--allow-net")
-    flags.extend([
-        "--allow-fs-read=*",
-        f"--allow-fs-write={root}",
-        f"--allow-fs-write={store}",
-        "--allow-child-process",
-    ])
     return flags
 
 
 def _find_keytool():
     override = os.environ.get("YONCODE_KEYTOOL")
-    if override and Path(override).is_file():
+    if override:
+        if not Path(override).is_file():
+            raise RuntimeError("YONCODE_KEYTOOL does not point to a JDK keytool")
         return Path(override)
     found = shutil.which("keytool")
     if found:
         return Path(found)
-    java_home = os.environ.get("JAVA_HOME")
-    if java_home:
-        candidate = Path(java_home) / "bin" / "keytool.exe"
+    if os.environ.get("JAVA_HOME"):
+        candidate = Path(os.environ["JAVA_HOME"]) / "bin" / "keytool.exe"
         if candidate.is_file():
             return candidate
-    local_app = os.environ.get("LOCALAPPDATA")
-    if local_app:
-        devkit = Path(local_app) / "Programs" / "YonCode-IDE" / "devkit"
-        if devkit.is_dir():
-            for candidate in sorted(devkit.glob("jdk*/bin/keytool.exe"), reverse=True):
-                if candidate.is_file():
-                    return candidate
+    candidate = _devkit_tool("jdk*/bin/keytool.exe")
+    if candidate:
+        return candidate
     raise RuntimeError("A JDK keytool is required to create the process-local trust store")
+
+
+def trust_options(trust):
+    return (f"-Djavax.net.ssl.trustStore={trust}", "-Djavax.net.ssl.trustStorePassword=changeit")
 
 
 @contextmanager
@@ -100,7 +106,8 @@ def proxy(root, store):
     log_path = root / "bili.log"
     with log_path.open("wb") as log:
         child = subprocess.Popen([
-            "node", *_node_permission_flags(root, store),
+            *_node_command(), "--allow-fs-read=*",
+            f"--allow-fs-write={root}", f"--allow-fs-write={store}", "--allow-child-process",
             str(bili.resolve()), "start", "--host", "127.0.0.1", "--port", str(port),
             "-c", str(config), "--no-auto-update",
         ], cwd=root, env=env, stdout=log, stderr=subprocess.STDOUT)

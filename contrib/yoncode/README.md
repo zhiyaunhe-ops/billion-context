@@ -23,7 +23,11 @@ it like your YonCode transcript. Use this launcher to resume; opening the same c
 desktop does not connect its archive. The launcher does not retroactively recover blocks from
 older ephemeral proxy runs.
 
-Requirements: YonCode CLI with active Yongpt login, Python 3.10+, Node.js 26, and JDK `keytool`.
+Requirements: YonCode CLI with active Yongpt login, Python 3.10+, Node.js with
+the permission model, and JDK `keytool`. The launcher uses Node on PATH or
+the Windows YonCode IDE devkit, and checks support for `--allow-net` before
+launch. It looks for keytool in `YONCODE_KEYTOOL`, PATH, JAVA_HOME, then the
+IDE devkit. Tested with Node 22.23.4 and 26.13.1.
 Use the fork's built `dist/index.js` or the already installed Billion Context v0.1.218 from
 DSH Desktop. Set `YONCODE_BILI_ENTRY` only if your compatible entry is elsewhere.
 Run `python .\contrib\yoncode\verify_resume.py` to test attaching an unproxied chat, folding,
@@ -57,7 +61,10 @@ python .\contrib\yoncode\yoncode.py 'D:\work\project' --resume latest
 请和 YonCode 会话历史一样保管。请用本启动器续聊；桌面直接打开旧会话不会连接这个档案，
 以前随临时代理退出而丢失的档案也无法补回。
 
-需要已登录的 YonCode CLI、Python 3.10+、Node.js 26 和 JDK 的 `keytool`。
+需要已登录的 YonCode CLI、Python 3.10+、支持权限模式的 Node.js 和 JDK 的 `keytool`。
+启动器先找 PATH 中的 Node，找不到再用 Windows 上 YonCode IDE 自带的版本。它会检查该版本
+是否接受 `--allow-net`。已验证 Node 22.23.4 和 26.13.1。`keytool` 的查找顺序是
+`YONCODE_KEYTOOL`、PATH、JAVA_HOME、IDE 自带 JDK。
 启动器使用本分支构建的 `dist/index.js` 或 DSH Desktop 已安装的 Billion Context v0.1.218；
 其他安装路径可用 `YONCODE_BILI_ENTRY` 指定。用 `python .\contrib\yoncode\verify_resume.py`
 可复验接入旧会话、退出续聊、原文恢复和会话隔离；它使用合成数据和真实 Yongpt。
