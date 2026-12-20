@@ -75,7 +75,9 @@ class WorkspaceSession:
         self.request("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
         params = {"cwd": str(workspace), "mcpServers": []}
         if existing:
-            self.request("session/load", {**params, "sessionId": existing})
+            # The CLI restores its own transcript. Retaining every replayed
+            # chunk here would keep a second copy until the next prompt.
+            self.request("session/load", {**params, "sessionId": existing}, retain_updates=False)
             self.id = existing
             if not (self.archive / "session.json").is_file():
                 self.save_binding()

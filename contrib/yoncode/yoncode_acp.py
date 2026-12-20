@@ -37,7 +37,7 @@ class Agent:
         self.process.stdin.write(json.dumps({"jsonrpc": "2.0", **value}) + "\n")
         self.process.stdin.flush()
 
-    def request(self, method, params, *, on_update=None):
+    def request(self, method, params, *, on_update=None, retain_updates=True):
         self.request_id += 1
         self.events.clear()
         self.send({"id": self.request_id, "method": method, "params": params})
@@ -60,8 +60,10 @@ class Agent:
                 else:
                     self.send({"id": event["id"], "error": {"code": -32601, "message": "Unsupported"}})
             else:
-                self.events.append(event)
-                if on_update and event.get("method") == "session/update":
+                update = event.get("method") == "session/update"
+                if retain_updates or not update:
+                    self.events.append(event)
+                if on_update and update:
                     on_update(event["params"]["update"])
 
     def close(self):
