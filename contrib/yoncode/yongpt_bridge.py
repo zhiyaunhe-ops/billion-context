@@ -54,7 +54,8 @@ def _node_command():
     ).strip()
     if result not in ("true", "false"):
         raise RuntimeError("Unexpected Node.js capability response")
-    flags = [str(node), "--optimize-for-size", "--permission"]
+    # Release idle heap earlier between turns without limiting the active heap.
+    flags = [str(node), "--optimize-for-size", "--gc-memory-reducer-start-delay-ms=2000", "--permission"]
     if result == "true":
         flags.append("--allow-net")
     return flags

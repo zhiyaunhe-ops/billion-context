@@ -12,6 +12,7 @@ class RuntimeSelection(TestCase):
             with self.subTest(answer=answer), patch("shutil.which", return_value="node.exe"), \
                     patch("subprocess.check_output", return_value=answer + "\n"):
                 command = _node_command()
+                self.assertIn("--gc-memory-reducer-start-delay-ms=2000", command)
                 self.assertIn("--permission", command)
                 self.assertIn("--optimize-for-size", command)
                 self.assertEqual("--allow-net" in command, answer == "true")
