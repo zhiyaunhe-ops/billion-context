@@ -17,6 +17,12 @@ the chat. `--resume latest` selects among chats already linked to an archive; om
 to start a separate chat. To find and recover a folded result, ask the model to use
 `search_context` and `decompress`.
 
+The YonCode proxy passes `--gc-memory-reducer-start-delay-ms=2000` to Node. This lets V8
+start reclaiming idle heap sooner between turns. It does not cap peak memory or guarantee
+that memory is returned after two seconds. Compare private commit at the same idle interval
+after equivalent requests. To check the launch arguments, run
+`python -m unittest test_proxy_runtime` from `contrib/yoncode`.
+
 Each archive is stored under `%LOCALAPPDATA%\billion-context\yoncode-sessions` and is bound to
 one YonCode session in one workspace. It includes original text from folded messages, so treat
 it like your YonCode transcript. Use this launcher to resume; opening the same chat in the stock
