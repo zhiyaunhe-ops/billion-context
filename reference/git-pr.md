@@ -1,12 +1,19 @@
 # Git / PR Reference
 
 > **Not auto-loaded.** On-demand mechanics pulled out of `AGENTS.md` §4 to keep the
-> auto-loaded spec lean. The prohibitions (never force-push/merge/publish/print-PAT,
+> auto-loaded spec lean. The prohibitions (never force-push/publish/print-PAT; merge scope,
 > branch naming, version discipline) stay in [`AGENTS.md` §4](../AGENTS.md#4-git-safety-rules-mandatory);
 > this file holds the exact "open a PR without `gh`" recipe and the external-contributor
 > / post-merge-supplement mechanics.
 
-## Opening PRs without the `gh` CLI
+## Fork PRs
+
+For `zhiyaunhe-ops/billion-context`, check the target repository and branch explicitly.
+An agent may merge the reviewed head only with explicit owner authorization under
+[`AGENTS.md` §4](../AGENTS.md#4-git-safety-rules-mandatory). Confirm the merged state
+and the resulting target branch before cleaning up the topic branch.
+
+## Opening upstream PRs without the `gh` CLI
 
 This environment has **no `gh` CLI** — but `git push` works (credential helper) and the
 same credential can open PRs through the GitHub REST API:
@@ -43,7 +50,7 @@ A successful response contains `"state": "open"` and the `html_url` to post back
 issue; `-f` makes API errors (401/422) fail loudly instead of exiting 0 with an error JSON
 body. The credential helper is non-interactive — it either serves the token or fails, so if
 `git push` worked, the token extraction works. Never print the token; keep it in the variable
-only. Merging the PR stays human-only (`AGENTS.md` §4).
+only. Merging upstream PRs stays human-only (`AGENTS.md` §4).
 
 ## External Contributors' PRs — Fix Directly, Don't Replace
 

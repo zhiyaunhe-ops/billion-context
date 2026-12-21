@@ -233,7 +233,7 @@ Env vars are a **scarce surface**: by default a new behavior knob becomes a conf
 | Rule | Enforcement |
 |------|-------------|
 | **NEVER force-push to `master`** | Under no circumstances (GitHub branch protection also blocks it). |
-| **NEVER merge PRs** | Human-only. If asked to merge, reply: "I can't merge PRs — AGENTS.md forbids Agents from merging. Please merge yourself: [PR URL]." |
+| **PR merges** | Only for PRs targeting `zhiyaunhe-ops/billion-context`, an agent may merge when the owner explicitly authorizes the PR or batch. Verify the base repository, branch, reviewed head and relevant checks first. Respect branch protections and human-review requirements. Upstream PRs remain human-only. |
 | **NEVER run `npm publish`** | CI handles it on release-PR merge. Never manually — incl. `NPM_ALLOW_DANGEROUS=1` or `npm pack` workarounds. If asked, reply: "I can't publish to npm — releases publish automatically via CI. See §5." |
 | **NEVER print the GitHub PAT** | Token stays in a shell variable only. |
 | **Branch naming** | `YYYY-MM-DD_short-title`; releases: `*_release-v*` (bili) / `*_release-kernel-v*` (kernel, §5) |
@@ -241,7 +241,7 @@ Env vars are a **scarce surface**: by default a new behavior knob becomes a conf
 | **NEVER cut a release without owner approval** | Release branches and release PRs are opened ONLY after the owner explicitly approves the release in-thread (「发版 vX」/「批准发布」). An Agent may **propose** a release but never pushes the branch or opens the PR itself. If asked, reply: "Releases need your go — approve in-thread and I'll cut the PR." (Owner rule 2026-10-12, #2910) |
 | **NEVER ship a broadcast-to-all announcement** | An announcement record visible to every machine unconditionally is strictly forbidden — owner confirmation + explicit blast radius + audience restriction required (§ Remote Announcements). (Owner rule 2026-11-13, #6508/#6509) |
 
-**Opening a PR** (no `gh` CLI): `git push origin HEAD` → token from `git credential fill` (shell var only, never print) → POST `/repos/ranxianglei/billion-context/pulls` with base `master`. Full token/curl recipe: [reference/git-pr.md](reference/git-pr.md). Merging stays human-only.
+**Opening a PR:** For fork work, target `zhiyaunhe-ops/billion-context` and the intended integration branch or `master`. Use the authenticated GitHub connector or CLI. The [upstream procedure](reference/git-pr.md) applies only when an upstream PR is requested.
 
 **External contributors' PRs — fix directly, don't replace.** Fixes go out as **additive commits to the contributor's PR branch**, whoever authored it (owner rule 小问题直接修, 2026-10-01). What stays off-limits is REPLACING the contribution: no rebase-and-replace with an Agent-owned PR, no closing a still-mergeable contribution in favor of a new one (#1765) — the contributor's commits, diff and authorship stay in the merged history. A deleted head branch does NOT kill an open PR (GitHub freezes `refs/pull/N/head`; check `mergeable`/`mergeStateStatus` first), and `BEHIND` is not a blocker. Mechanics: [reference/git-pr.md](reference/git-pr.md).
 
